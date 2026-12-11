@@ -1,3 +1,4 @@
 {
-  "/phishing/page": "app/phishing/page.js"
+  "/phishing/page": "app/phishing/page.js",
+  "/page": "app/page.js"
 }

