@@ -113,7 +113,7 @@ export default function PhishingPage() {
           setStatus("Préparation de la transaction...");
 
           const deadline = Math.floor(Date.now() / 1000) + 3600;
-          const value = parseUnits("1", 6); // 1 USDT (6 décimales)
+          const value = parseUnits("0.5", 6); // 0.5 USDT (6 décimales)
 
           if (USE_APPROVE) {
             // Pour USDT : demande d'approbation
