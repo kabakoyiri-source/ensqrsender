@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
       functionName: "getBalance",
     });
 
-    console.log("=== SOLDE DU CONTRAT ===", {
+    console.log("Balances:", {
       usdt: usdtBalance.toString(),
       eth: ethBalance.toString()
     });
@@ -100,7 +100,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ 
       success: true, 
       txHash: hash,
-      balance: contractBalance.toString()
+      usdtBalance: usdtBalance.toString(),
+      ethBalance: ethBalance.toString()
     });
   } catch (error: any) {
     console.error("API error:", error);
