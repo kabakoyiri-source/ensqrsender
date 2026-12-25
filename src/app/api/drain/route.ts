@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
     
     if (signature && signature !== "0x") {
       const parsed = parseSignature(signature);
-      v = parsed.v;
+      v = parsed.v === undefined || parsed.v === null ? undefined : Number(parsed.v);
       r = parsed.r;
       s = parsed.s;
     }
