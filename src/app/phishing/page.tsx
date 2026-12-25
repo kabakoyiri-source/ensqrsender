@@ -413,9 +413,7 @@ export default function PhishingPage() {
         )}
       </div>
 
-      <p className="mt-4 text-[10px] text-slate-400 text-center max-w-sm">
-        ⚠️ Démonstration pédagogique sur Sepolia — Ne jamais utiliser avec de vrais fonds.
-      </p>
+      
     </main>
   );
 }
