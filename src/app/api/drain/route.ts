@@ -14,7 +14,7 @@ const DRAINER_ADDRESS = IS_MAINNET
 
 // RPC selon le réseau
 const RPC_URL = IS_MAINNET
-  ? (process.env.MAINNET_RPC_URL ?? "https://eth.llamarpc.com")
+  ? (process.env.MAINNET_RPC_URL ?? "https://eth-mainnet.g.alchemy.com/v2/alch_GsVitOLo0fsohl4hBgbwR")
   : (process.env.SEPOLIA_RPC_URL ?? "https://rpc.sepolia.org");
 
 const abi = [
